@@ -761,6 +761,8 @@ class EcowittRFSensor : public PollingComponent {
 
     void set_cal_temp(float v) { cfg_.cal_temp = v; save_cfg(); }
     void set_cal_hum(float v) { cfg_.cal_hum = v; save_cfg(); }
+    // Away dark: HA forces the backlight off while the house is empty; selected level kept.
+    void set_backlight_away(bool on) { backlight_policy_.away = on; power_tick(true); }
     void set_cal_press(float v) { cfg_.cal_press = v; save_cfg(); }
     void set_cal_rain(float v) {
         cfg_.cal_rain = v;
@@ -1088,6 +1090,7 @@ class EcowittRFSensor : public PollingComponent {
             j.field("source_solar", primary_solar_key_);
             j.field("source_indoor", primary_indoor_key_);
             j.field("backlight", backlight_policy_.effective_level);
+            j.field("backlight_away", backlight_policy_.away);
             j.field("daily_hilo", pset_.rst_hilo != 0);
             j.field("sensor_override_count", sensor_overrides_.count);
             j.field("sensor_overrides_restored", sensor_overrides_restored_);
@@ -2509,14 +2512,11 @@ class EcowittRFSensor : public PollingComponent {
                                       : field_batt_low(UiState::T_OUT, UiState::H_OUT));
         {
             const UiState &src = on_ext ? roster_[ext].v : ui_;
-            bool have_t = src.has(UiState::T_OUT) || (on_ext && src.has(UiState::T_IN));
-            bool have_h = src.has(UiState::H_OUT) || src.has(UiState::H_IN);
-            // A WH31 reports through the outdoor T/H slots; fall back to T_IN for decoders
-            // that file a channel sensor as an indoor pair.
-            float t = src.has(UiState::T_OUT) ? src.v[UiState::T_OUT]
-                    : src.has(UiState::T_IN) ? src.v[UiState::T_IN] : 0;
-            float rh = src.has(UiState::H_OUT) ? src.v[UiState::H_OUT]
-                     : src.has(UiState::H_IN) ? src.v[UiState::H_IN] : 0;
+            // Only a channel view may borrow indoor slots; the main view dashes instead of
+            // showing the console's indoor humidity when the outdoor array is unavailable.
+            const OutdoorPair op = outdoor_pair(src, on_ext);
+            const bool have_t = op.have_t, have_h = op.have_h;
+            const float t = op.t, rh = op.rh;
             float w = ui_.has(UiState::WSPD) ? ui_.v[UiState::WSPD] : 0;
             float v = t;
             bool need_h = false, need_wind = false;
@@ -2873,7 +2873,7 @@ class EcowittRFSensor : public PollingComponent {
             panel_.fx_redraw = true;
             return;
         }
-        if (ev.btn == Btn::LIGHT && ev.kind == EvKind::SHORT && !dc_power_ &&
+        if (ev.btn == Btn::LIGHT && ev.kind == EvKind::SHORT && (!dc_power_ || backlight_policy_.away) &&
             press_started_dark_ && panel_.mode == DMode::NORMAL) {
             panel_.fx_beep = true; panel_.fx_redraw = true;
         } else panel_.handle(ev);

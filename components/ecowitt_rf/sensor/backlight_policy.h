@@ -17,6 +17,10 @@ struct BacklightPolicy {
     static constexpr uint32_t WAKE_MS = 15000;
     bool initialized = false, dc_power = true, awake = true;
     bool schedule_override = false, schedule_known = false, previous_schedule_on = true;
+    // Away dark (set by Home Assistant while the house is empty): forces the light off
+    // without touching the selected level, so clearing it restores exactly what was chosen.
+    // Any key still wakes the selected level for WAKE_MS so someone on site can read it.
+    bool away = false;
     uint32_t activity_ms = 0;
     uint8_t effective_level = 0, restore_level = 2;
 
@@ -52,7 +56,10 @@ struct BacklightPolicy {
             }
             previous_schedule_on = on; schedule_known = true;
         }
-        if (dc_power) effective_level = (!on && !schedule_override) ? 0 : selected;
+        if (dc_power) {
+            effective_level = (!on && !schedule_override) ? 0 : selected;
+            if (away && now - activity_ms >= WAKE_MS) effective_level = 0;
+        }
         else {
             if (awake && now - activity_ms >= WAKE_MS) awake = false;
             effective_level = awake ? 2 : 0;

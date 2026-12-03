@@ -315,6 +315,18 @@ select:
 
 switch:
   - platform: template
+    name: "Backlight Away Dark"
+    id: cfg_backlight_away
+    icon: "mdi:brightness-auto"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      then:
+        - lambda: 'id(ws3900a_rf)->set_backlight_away(true);'
+    on_turn_off:
+      then:
+        - lambda: 'id(ws3900a_rf)->set_backlight_away(false);'
+  - platform: template
     name: "Upload Enabled"
     id: cfg_upload_enabled
     optimistic: true

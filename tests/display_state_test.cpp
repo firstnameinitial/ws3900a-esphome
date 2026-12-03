@@ -21,5 +21,11 @@ int main() {
     update_shared_reading(array,shared,true,false);
     assert(shared.v[UiState::T_OUT]==9.4f && shared.v[UiState::RAIN_RATE]==100);
     UiState empty;update_shared_reading(ch,empty,false,false);assert(!empty.has(UiState::T_OUT));
+    // Main view with the array unavailable: indoor humidity must never leak into OUTDOOR.
+    UiState lost; lost.set(UiState::T_IN,21.5f); lost.set(UiState::H_IN,48);
+    OutdoorPair m=outdoor_pair(lost,false); assert(!m.have_t && !m.have_h);
+    OutdoorPair c=outdoor_pair(lost,true); assert(c.have_t && c.t==21.5f && c.have_h && c.rh==48);
+    lost.set(UiState::H_OUT,91); m=outdoor_pair(lost,false); assert(m.have_h && m.rh==91 && !m.have_t);
+    puts("outdoor pair: main view dashes without array, channel view may borrow indoor slots passed");
     puts("display ownership: attic isolated, primary array/rain independent, missing stays missing passed");
 }
