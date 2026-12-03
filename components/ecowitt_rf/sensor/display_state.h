@@ -131,4 +131,17 @@ inline void update_shared_reading(const Reading &r, UiState &u, bool rain_primar
         for (uint8_t i : {UiState::RAIN, UiState::RAIN_RATE, UiState::RAIN_24H, UiState::RAIN_STATE}) restore(i);
     }
 }
+// Temperature/humidity pair for the top-left OUTDOOR zone. Channel sensors (WH31 et al.)
+// may be filed by a decoder under the indoor slots, so a channel view may borrow them.
+// The main view never may: the shared state's indoor slots belong to the console's own
+// built-in sensor, so a missing array reading must render dashes, not the indoor value.
+struct OutdoorPair { bool have_t = false, have_h = false; float t = 0, rh = 0; };
+inline OutdoorPair outdoor_pair(const UiState &s, bool channel_view) {
+    OutdoorPair o;
+    if (s.has(UiState::T_OUT)) { o.have_t = true; o.t = s.v[UiState::T_OUT]; }
+    else if (channel_view && s.has(UiState::T_IN)) { o.have_t = true; o.t = s.v[UiState::T_IN]; }
+    if (s.has(UiState::H_OUT)) { o.have_h = true; o.rh = s.v[UiState::H_OUT]; }
+    else if (channel_view && s.has(UiState::H_IN)) { o.have_h = true; o.rh = s.v[UiState::H_IN]; }
+    return o;
+}
 }}  // namespace esphome::ecowitt_rf

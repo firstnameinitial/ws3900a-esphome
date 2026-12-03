@@ -37,4 +37,15 @@ int main() {
     BacklightPolicy b;level=4;assert(b.tick(0xffffff00u,false,level,s)==2);
     assert(b.tick(uint32_t(0xffffff00u+15000u),false,level,s)==0);
     puts("backlight: DC/battery transitions, any-key wake, medium/off, daily/overnight schedule, manual boundary override and wrap passed");
+    {   // Away dark: forced off on DC, selection untouched, key wakes it, clearing restores.
+        BacklightPolicy a; BacklightSchedule none; uint8_t sel=3;
+        assert(a.tick(0,true,sel,none)==3);
+        a.away=true;
+        assert(a.tick(14999,true,sel,none)==3);              // inside boot wake window
+        assert(a.tick(15000,true,sel,none)==0 && sel==3);    // dark, selection kept
+        a.activity(20000); assert(a.tick(20000,true,sel,none)==3);
+        assert(a.tick(35000,true,sel,none)==0);
+        a.away=false; assert(a.tick(36000,true,sel,none)==3 && sel==3);
+        puts("backlight away dark: forced off, key wake, exact restore passed");
+    }
 }
