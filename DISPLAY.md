@@ -32,6 +32,12 @@ System → Console configures the rain day/week/season, traditional/piezo prefer
 automatic lighting schedule and daily records. Console TOTAL retains its migration
 anchor and adds future calibrated rain; it cannot reconstruct missing older history.
 
+The **Backlight Away Dark** switch (for example driven by a Home Assistant presence
+automation) turns the DC backlight off without changing the selected level; the lighting
+schedule cannot re-light it. Any key wakes it for15s (the first LIGHT press only wakes),
+and clearing the switch restores the selected level. Without the outdoor array, OUTDOOR
+humidity shows dashes; it never borrows the console's indoor reading.
+
 MAX/MIN show recorded outdoor/channel/indoor T/H, derived temperature and pressure.
 MAX also shows recorded wind/gust/rain rate/UV/solar. Forecast, clock/moon and lower
 rain accumulation are deliberately blank; MIN additionally omits those MAX-only
