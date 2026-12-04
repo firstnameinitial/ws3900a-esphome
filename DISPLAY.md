@@ -19,7 +19,9 @@ relative pressure700–1100hPa →temperature unit →wind unit →rain unit →
 hemisphere →daily high/low reset. Calendar fields are editable; network time may
 later synchronise them. Built-in CO2 calibration belongs to WS3910 and is skipped.
 
-DATE automatically alternates month/day and weekday/day every5s. With no AQ
+DATE automatically alternates month/day and weekday/day every5s. Optional DATE-row labels
+(`{"panel":{"label":["WILD","HERE"]}}` on `/config`, `[]` clears, not persisted) replace that
+with label → label → weekday/day; each label is three big letters plus the two small day cells. With no AQ
 transmitter, + stays on DATE. At startup the display searches for20s on DATE and
 sunrise/set, then selects available AQ and UV/solar. Explicit controls take priority.
 Auto scrolls measured outdoor and accepted, enabled/recent channels every5s.
