@@ -21,9 +21,9 @@ later synchronise them. Built-in CO2 calibration belongs to WS3910 and is skippe
 
 DATE automatically alternates month/day and weekday/day every5s. A pushed **remote station** (ESPHome action `set_remote_station`, or `{"remote":{...}}`
 on `/config`; `{"remote":false}` clears) makes DATE alternate every5s between its label
-(e.g. `WILd`) and the normal date. During the label phase OUTDOOR, wind, rain and UV/solar
-show the remote values and the link bars follow its age; indoor, pressure, forecast,
-clock and moon stay local. Missing remote fields, and all of them after30min without
+(e.g. `WILd`) and the normal date. During the label phase OUTDOOR, wind, rain, UV/solar,
+indoor and REL pressure show the remote station and the link bars follow its age; the
+trend pointer is off and ABS pressure dashes. Forecast, clock and moon stay local. Missing remote fields, and all of them after30min without
 an update, show dashes. Not persisted: the sender re-pushes after a reboot. With no AQ
 transmitter, + stays on DATE. At startup the display searches for20s on DATE and
 sunrise/set, then selects available AQ and UV/solar. Explicit controls take priority.
