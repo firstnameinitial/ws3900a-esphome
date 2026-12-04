@@ -68,6 +68,7 @@
 #include "panel.h"
 #include "panel_options.h"
 #include "date_label.h"
+#include "remote_station.h"
 #include "wifi_indicator.h"
 #include "upload_selection.h"
 #include "startup_display.h"
@@ -622,9 +623,28 @@ class EcowittRFSensor : public PollingComponent {
     const char *date_row_name() const {
         if (date_labels_.count) {
             const uint8_t p = date_labels_.phase(millis());
-            return p < date_labels_.count ? date_labels_.text[p] : "Weekday";
+            if (p < date_labels_.count) return date_labels_.text[p];
+            return ((millis() / (DATE_LABEL_PHASE_MS * (date_labels_.count + 1u))) & 1u) ? "Weekday" : "Date";
         }
         return panel_.date_sel ? "Weekday" : "Date";
+    }
+
+    // Remote station (see remote_station.h). Order of `values` is RemoteStation's enum;
+    // -9999 or NaN marks a missing field. An invalid label leaves everything unchanged.
+    bool set_remote_station(const std::string &label, const float (&values)[RemoteStation::N]) {
+        if (!remote_.update(label.c_str(), values, millis())) {
+            ESP_LOGW(TAG, "remote station rejected: label must be 1-%u printable chars", DATE_LABEL_LEN);
+            return false;
+        }
+        date_labels_.clear();
+        date_labels_.add(remote_.label);
+        panel_.fx_redraw = true;
+        return true;
+    }
+    void clear_remote_station() {
+        remote_.clear();
+        date_labels_.clear();
+        panel_.fx_redraw = true;
     }
 
     std::string panel_mode_text() const {
@@ -1026,6 +1046,15 @@ class EcowittRFSensor : public PollingComponent {
         j.field("lcd_mode", panel_mode_label().c_str());
         j.field("lcd_page", (uint8_t)panel_.mode);
         j.end_object();
+        j.object("remote");
+        j.field("active", remote_.active);
+        j.field("label", remote_.label);
+        {
+            const uint32_t age = remote_.active && remote_.rx_ms ? (millis() - remote_.rx_ms) / 1000 : 0;
+            j.field("age_s", age);
+        }
+        j.field("fresh", remote_.fresh(millis()));
+        j.end_object();
         j.object("recovery");
         j.field("pending", rain_restore_pending_);
         j.field("restored", rain_restored_);
@@ -1255,9 +1284,6 @@ class EcowittRFSensor : public PollingComponent {
         j.end_array();
         j.object("panel");
         j.field("daily_hilo", pset_.rst_hilo != 0);
-        j.array("label");
-        for (uint8_t i = 0; i < date_labels_.count; ++i) j.field(nullptr, date_labels_.text[i]);
-        j.end_array();
         j.object("schedule");
         j.field("enabled", panel_options_.schedule.enabled != 0);
         j.field("on_minute", panel_options_.schedule.on_minute);
@@ -1448,6 +1474,22 @@ class EcowittRFSensor : public PollingComponent {
             // The two overrides exist because the forecast needs hours of pressure history
             // and the moon needs weeks of calendar before every icon combination can be
             // seen once; they are not persisted and reset to auto on reboot.
+            //   {"remote":{"label":"WILD","t":..,"h":..,"ws":..,"wg":..,"wd":..,"wda":..,
+            //              "rr":..,"re":..,"rd":..,"rw":..,"rm":..,"ry":..,"uv":..,"sol":..}}
+            //   {"remote":false}  clears the remote station
+            if (!root["remote"].isNull()) {
+                if (JsonObject rm = root["remote"].as<JsonObject>()) {
+                    static const char *const KEYS[RemoteStation::N] = {
+                        "t", "h", "ws", "wg", "wd", "wda", "rr", "re", "rd", "rw", "rm", "ry", "uv", "sol"};
+                    float values[RemoteStation::N];
+                    for (uint8_t i = 0; i < RemoteStation::N; ++i)
+                        values[i] = rm[KEYS[i]].isNull() ? NAN : rm[KEYS[i]].as<float>();
+                    const char *label = rm["label"].as<const char *>();
+                    set_remote_station(label ? label : "WILD", values);
+                } else if (!root["remote"].as<bool>()) {
+                    clear_remote_station();
+                }
+            }
             if (JsonObject pn = root["panel"].as<JsonObject>()) {
                 PanelOptions options = panel_options_;
                 bool options_changed = false;
@@ -1468,16 +1510,6 @@ class EcowittRFSensor : public PollingComponent {
                     panel_options_ = options; save_panel_options();
                     rain_.set_calendar_policy({options.rain_day_hour, options.rain_week_monday, options.rain_season_month});
                     select_display_sources(); panel_.fx_redraw = true;
-                }
-                //   {"panel":{"label":["WILD","HERE"]}}  DATE-row labels; [] clears
-                if (JsonArray labels = pn["label"].as<JsonArray>()) {
-                    DateLabels next;
-                    bool valid = labels.size() <= DATE_LABEL_MAX;
-                    for (JsonVariant v : labels)
-                        if (valid) valid = next.add(v.as<const char *>());
-                    if (valid) { date_labels_ = next; panel_.fx_redraw = true; }
-                    else ESP_LOGW(TAG, "panel.label rejected (max %u labels of %u chars)",
-                                  DATE_LABEL_MAX, DATE_LABEL_LEN);
                 }
                 if (!pn["daily_hilo"].isNull()) { pset_.rst_hilo = pn["daily_hilo"].as<bool>(); save_panel(); }
                 if (!pn["key"].isNull())
@@ -1525,6 +1557,11 @@ class EcowittRFSensor : public PollingComponent {
     bool wdir_hist_seeded_ = false;
 
     uint16_t wdir_hist_mask() {
+        if (remote_view_) {  // never feed remote directions into the local history ring
+            const uint32_t now = millis();
+            return remote_.has(RemoteStation::DIR_AVG, now)
+                       ? uint16_t(1u << rose_sector((int)remote_.v[RemoteStation::DIR_AVG])) : 0;
+        }
         if (ui_.has(UiState::WDIR)) {
             uint32_t now = millis();
             if (!wdir_hist_seeded_ || now - wdir_hist_ms_ >= 120000) {
@@ -1691,7 +1728,10 @@ class EcowittRFSensor : public PollingComponent {
         return (uint8_t)((uint32_t)lround(frac * 8.0) & 7u);
     }
     uint8_t moon_override_ = 0xff;
-    DateLabels date_labels_;     // optional DATE-row labels (runtime, not persisted)
+    DateLabels date_labels_;     // DATE-row label phases (the remote station's label)
+    RemoteStation remote_;       // pushed remote station (runtime, not persisted)
+    bool remote_view_ = false;   // true only inside render_normal's remote phase
+    uint8_t date_phase_ = 0;     // DATE-row phase chosen once per normal render
 
     // ---- sunrise / sunset ------------------------------------------------------------
     // esphome's sun component does the astronomy; it returns the event in UTC, so convert
@@ -2172,6 +2212,11 @@ class EcowittRFSensor : public PollingComponent {
     void rain_live(bool event, float &mm, bool &missing) {
         mm = 0;
         missing = true;
+        if (remote_view_ && event) {
+            const uint32_t now = millis();
+            if (remote_.has(RemoteStation::RAIN_EVENT, now)) { mm = remote_.v[RemoteStation::RAIN_EVENT]; missing = false; }
+            return;
+        }
         if (!event) {
             if (ui_.has(UiState::RAIN_RATE)) { mm = ui_.v[UiState::RAIN_RATE]; missing = false; }
         } else if (rain_.count() && rain_.buckets()[0].last_counter >= 0.0f) {
@@ -2189,7 +2234,13 @@ class EcowittRFSensor : public PollingComponent {
 
         float mm = 0;
         bool missing = true;
-        if (rain_.count() && rain_.buckets()[0].last_counter >= 0.0f) {
+        if (remote_view_) {
+            // Remote DAILY..YEARLY; the remote station has no console TOTAL.
+            const uint32_t now = millis();
+            const uint8_t f = r == 3 ? RemoteStation::RAIN_DAY : r == 4 ? RemoteStation::RAIN_WEEK
+                            : r == 5 ? RemoteStation::RAIN_MONTH : r == 6 ? RemoteStation::RAIN_YEAR : 0xff;
+            if (f != 0xff && remote_.has(f, now)) { mm = remote_.v[f]; missing = false; }
+        } else if (rain_.count() && rain_.buckets()[0].last_counter >= 0.0f) {
             const RainAggregator::Bucket &bk = rain_.buckets()[0];
             mm = r == 3 ? bk.day_mm : r == 4 ? bk.week_mm : r == 5 ? bk.month_mm
                  : r == 6 ? bk.year_mm : rain_console_total_.value();
@@ -2306,7 +2357,7 @@ class EcowittRFSensor : public PollingComponent {
     void draw_date_row() {
         bool weekday = panel_.date_sel != 0;
         if (date_labels_.count) {
-            const uint8_t p = date_labels_.phase(millis());
+            const uint8_t p = date_phase_;
             if (p < date_labels_.count) {
                 char big[4];
                 uint8_t small[2];
@@ -2316,7 +2367,8 @@ class EcowittRFSensor : public PollingComponent {
                 draw_small_glyph(fb_, Z1, small[1]);
                 return;
             }
-            weekday = true;  // the date phase after the labels is weekday + day
+            // Date phase: alternate month/day and weekday/day on successive cycles.
+            weekday = ((millis() / (DATE_LABEL_PHASE_MS * (date_labels_.count + 1u))) & 1u) != 0;
         }
         bool ok = false;
         ESPTime t{};
@@ -2521,6 +2573,7 @@ class EcowittRFSensor : public PollingComponent {
     // heard, non-built-in roster entry carrying that field with its battery_low flag set.
     // Stock reads one fixed sensor slot per zone; the roster search is our equivalent.
     bool field_batt_low(uint8_t f1, uint8_t f2 = 0xff) const {
+        if (remote_view_) return false;  // no battery information for the remote station
         const bool rain = f1 == UiState::RAIN_RATE || f1 == UiState::RAIN;
         const bool th = f1 == UiState::T_OUT || f1 == UiState::H_OUT;
         const uint32_t key = rain ? primary_rain_key_ : th ? primary_th_key_ : primary_array_key_;
@@ -2535,7 +2588,40 @@ class EcowittRFSensor : public PollingComponent {
         return false;
     }
 
+    // During the remote label phase the shared outdoor/wind/rain/UV slots are replaced
+    // by the remote snapshot (missing or stale -> cleared, so they render as dashes).
+    void apply_remote(UiState &u, uint32_t now) const {
+        static const uint8_t MAP[][2] = {
+            {UiState::T_OUT, RemoteStation::TEMP}, {UiState::H_OUT, RemoteStation::HUM},
+            {UiState::WSPD, RemoteStation::WIND}, {UiState::WGUST, RemoteStation::GUST},
+            {UiState::WDIR, RemoteStation::DIR}, {UiState::WIND_AVG, RemoteStation::DIR_AVG},
+            {UiState::RAIN_RATE, RemoteStation::RAIN_RATE}, {UiState::UV, RemoteStation::UV},
+            {UiState::SOLAR, RemoteStation::SOLAR}};
+        for (const auto &m : MAP) {
+            if (remote_.has(m[1], now)) u.set(m[0], remote_.v[m[1]]);
+            else u.clear(m[0]);
+        }
+    }
+
     void render_normal(bool blink) {
+        const uint32_t now = millis();
+        date_phase_ = date_labels_.phase(now);
+        const bool date_row = !(panel_.aq_sel && aq_source_slot() >= 0);
+        remote_view_ = remote_.active && date_labels_.count && date_row && date_phase_ < date_labels_.count;
+        if (!remote_view_) { render_normal_page(blink); return; }
+        const UiState local = ui_;
+        apply_remote(ui_, now);
+        render_normal_page(blink);
+        // The link bars follow the remote snapshot's age, not the local sensors.
+        const uint32_t age = remote_.age_s(now);
+        draw_rf_bars(SEG_RF_ANT, RF_BARS, age);
+        draw_rf_bars(SEG_RF_WIND_ANT, RF_WIND_BARS, age);
+        draw_rf_bars(SEG_RF_RAIN_ANT, RF_RAIN_BARS, age);
+        ui_ = local;
+        remote_view_ = false;
+    }
+
+    void render_normal_page(bool blink) {
         refresh_ext_chans();
         uint8_t sel = panel_.temp_sel;
         if (sel >= Panel::TEMP_MAIN_N + ext_chan_n_) sel = 0;   // roster shrank under us
@@ -2547,6 +2633,7 @@ class EcowittRFSensor : public PollingComponent {
             ext = ext_chan_slot(ext_ch);
             if (ext < 0) { on_ext = false; sel = 0; }
         }
+        if (remote_view_ && on_ext) { on_ext = false; ext = -1; sel = 0; }  // remote phase: its outdoor pair
         seg(fb_, SEG_OUT_ROTATE, panel_.temp_auto);
         seg(fb_, SEG_OUT_LABEL, !on_ext);             // "OUTDOOR" is the main array only
         seg(fb_, SEG_OUT_FEELS, !on_ext && sel == 1);
