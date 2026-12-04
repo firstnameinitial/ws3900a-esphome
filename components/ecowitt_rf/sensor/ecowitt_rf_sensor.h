@@ -67,6 +67,7 @@
 #include "display_state.h"
 #include "panel.h"
 #include "panel_options.h"
+#include "date_label.h"
 #include "wifi_indicator.h"
 #include "upload_selection.h"
 #include "startup_display.h"
@@ -618,6 +619,14 @@ class EcowittRFSensor : public PollingComponent {
         ESP_LOGI(TAG, "inject_key: queued btn=%u kind=%u (depth %u)", btn, kind, key_q_len_);
     }
 
+    const char *date_row_name() const {
+        if (date_labels_.count) {
+            const uint8_t p = date_labels_.phase(millis());
+            return p < date_labels_.count ? date_labels_.text[p] : "Weekday";
+        }
+        return panel_.date_sel ? "Weekday" : "Date";
+    }
+
     std::string panel_mode_text() const {
         char buf[128];
         switch (panel_.mode) {
@@ -642,7 +651,7 @@ class EcowittRFSensor : public PollingComponent {
                               WS[panel_.wind_sel & 3],
                               panel_.rain_event ? "Event" : "Rate",
                               RS[panel_.rain_range & 7],
-                              panel_.date_sel ? "Weekday" : "Date",
+                              date_row_name(),
                               panel_.rot_sun ? "SunRiseSet" : "UVI+Solar");
                 return std::string(buf);
             }
@@ -1009,7 +1018,7 @@ class EcowittRFSensor : public PollingComponent {
         j.field("heap", (uint32_t)ESP.getFreeHeap());
         j.field("uptime", (uint32_t)(millis() / 1000));
         j.field("fw", ESPHOME_VERSION);
-        j.field("build", "ws3900a-1.0.2-20261204");
+        j.field("build", "ws3900a-1.0.2-20261204b");
         j.field("ts", (uint32_t)::time(nullptr));
 
         j.field("reset_reason", (int)esp_reset_reason());
@@ -1246,6 +1255,9 @@ class EcowittRFSensor : public PollingComponent {
         j.end_array();
         j.object("panel");
         j.field("daily_hilo", pset_.rst_hilo != 0);
+        j.array("label");
+        for (uint8_t i = 0; i < date_labels_.count; ++i) j.field(nullptr, date_labels_.text[i]);
+        j.end_array();
         j.object("schedule");
         j.field("enabled", panel_options_.schedule.enabled != 0);
         j.field("on_minute", panel_options_.schedule.on_minute);
@@ -1456,6 +1468,16 @@ class EcowittRFSensor : public PollingComponent {
                     panel_options_ = options; save_panel_options();
                     rain_.set_calendar_policy({options.rain_day_hour, options.rain_week_monday, options.rain_season_month});
                     select_display_sources(); panel_.fx_redraw = true;
+                }
+                //   {"panel":{"label":["WILD","HERE"]}}  DATE-row labels; [] clears
+                if (JsonArray labels = pn["label"].as<JsonArray>()) {
+                    DateLabels next;
+                    bool valid = labels.size() <= DATE_LABEL_MAX;
+                    for (JsonVariant v : labels)
+                        if (valid) valid = next.add(v.as<const char *>());
+                    if (valid) { date_labels_ = next; panel_.fx_redraw = true; }
+                    else ESP_LOGW(TAG, "panel.label rejected (max %u labels of %u chars)",
+                                  DATE_LABEL_MAX, DATE_LABEL_LEN);
                 }
                 if (!pn["daily_hilo"].isNull()) { pset_.rst_hilo = pn["daily_hilo"].as<bool>(); save_panel(); }
                 if (!pn["key"].isNull())
@@ -1669,6 +1691,7 @@ class EcowittRFSensor : public PollingComponent {
         return (uint8_t)((uint32_t)lround(frac * 8.0) & 7u);
     }
     uint8_t moon_override_ = 0xff;
+    DateLabels date_labels_;     // optional DATE-row labels (runtime, not persisted)
 
     // ---- sunrise / sunset ------------------------------------------------------------
     // esphome's sun component does the astronomy; it returns the event in UTC, so convert
@@ -2281,6 +2304,20 @@ class EcowittRFSensor : public PollingComponent {
 
     // Three fourteen-segment letters, then two day-of-month digits; no leading-zero blanking.
     void draw_date_row() {
+        bool weekday = panel_.date_sel != 0;
+        if (date_labels_.count) {
+            const uint8_t p = date_labels_.phase(millis());
+            if (p < date_labels_.count) {
+                char big[4];
+                uint8_t small[2];
+                date_labels_.cells(p, big, small);
+                big_text(fb_, big);
+                draw_small_glyph(fb_, Z0, small[0]);
+                draw_small_glyph(fb_, Z1, small[1]);
+                return;
+            }
+            weekday = true;  // the date phase after the labels is weekday + day
+        }
         bool ok = false;
         ESPTime t{};
         if (time_clock != nullptr) {
@@ -2293,7 +2330,7 @@ class EcowittRFSensor : public PollingComponent {
             draw_small_glyph(fb_, Z1, SM_MINUS);
             return;
         }
-        if (panel_.date_sel == 0) {
+        if (!weekday) {
             uint8_t mi = (uint8_t)((t.month >= 1 && t.month <= 12) ? t.month - 1 : 0);
             big_text(fb_, MONTH3[mi]);
         } else {
