@@ -61,6 +61,12 @@ api:
                 rain_day, rain_week, rain_month, rain_year, uv, solar,
                 press, temp_in, hum_in};
             id(ws3900a_rf)->set_remote_station(label, v);
+    - action: set_remote_timing
+      variables:
+        label_s: float
+        local_s: float
+      then:
+        - lambda: 'id(ws3900a_rf)->set_remote_timing(label_s, local_s);'
     - action: clear_remote_station
       then:
         - lambda: 'id(ws3900a_rf)->clear_remote_station();'

@@ -624,7 +624,7 @@ class EcowittRFSensor : public PollingComponent {
         if (date_labels_.count) {
             const uint8_t p = date_labels_.phase(millis());
             if (p < date_labels_.count) return date_labels_.text[p];
-            return ((millis() / (DATE_LABEL_PHASE_MS * (date_labels_.count + 1u))) & 1u) ? "Weekday" : "Date";
+            return date_labels_.local_weekday(millis()) ? "Weekday" : "Date";
         }
         return panel_.date_sel ? "Weekday" : "Date";
     }
@@ -640,6 +640,14 @@ class EcowittRFSensor : public PollingComponent {
         date_labels_.add(remote_.label);
         panel_.fx_redraw = true;
         return true;
+    }
+    // DATE-row phase lengths in seconds (2..120): each label, then the local date.
+    void set_remote_timing(float label_s, float local_s) {
+        auto ms = [](float s, uint32_t dflt) {
+            return std::isfinite(s) && s > 0 ? uint32_t(s * 1000.0f + 0.5f) : dflt;
+        };
+        date_labels_.set_timing(ms(label_s, date_labels_.label_ms), ms(local_s, date_labels_.local_ms));
+        panel_.fx_redraw = true;
     }
     void clear_remote_station() {
         remote_.clear();
@@ -1038,7 +1046,7 @@ class EcowittRFSensor : public PollingComponent {
         j.field("heap", (uint32_t)ESP.getFreeHeap());
         j.field("uptime", (uint32_t)(millis() / 1000));
         j.field("fw", ESPHOME_VERSION);
-        j.field("build", "ws3900a-1.0.2-20261204d");
+        j.field("build", "ws3900a-1.0.2-20261205a");
         j.field("ts", (uint32_t)::time(nullptr));
 
         j.field("reset_reason", (int)esp_reset_reason());
@@ -1054,6 +1062,8 @@ class EcowittRFSensor : public PollingComponent {
             j.field("age_s", age);
         }
         j.field("fresh", remote_.fresh(millis()));
+        j.field("label_s", date_labels_.label_ms / 1000.0f);
+        j.field("local_s", date_labels_.local_ms / 1000.0f);
         j.end_object();
         j.object("recovery");
         j.field("pending", rain_restore_pending_);
@@ -1478,6 +1488,10 @@ class EcowittRFSensor : public PollingComponent {
             //              "rr":..,"re":..,"rd":..,"rw":..,"rm":..,"ry":..,"uv":..,"sol":..,
             //              "p":<rel hPa>,"ti":..,"hi":..}}   absent keys -> dashes
             //   {"remote":false}  clears the remote station
+            //   {"remote_timing":{"label_s":5,"local_s":10}}  DATE-row phase lengths
+            if (JsonObject rt = root["remote_timing"].as<JsonObject>())
+                set_remote_timing(rt["label_s"].isNull() ? NAN : rt["label_s"].as<float>(),
+                                  rt["local_s"].isNull() ? NAN : rt["local_s"].as<float>());
             if (!root["remote"].isNull()) {
                 if (JsonObject rm = root["remote"].as<JsonObject>()) {
                     static const char *const KEYS[RemoteStation::N] = {
@@ -2370,8 +2384,8 @@ class EcowittRFSensor : public PollingComponent {
                 draw_small_glyph(fb_, Z1, small[1]);
                 return;
             }
-            // Date phase: alternate month/day and weekday/day on successive cycles.
-            weekday = ((millis() / (DATE_LABEL_PHASE_MS * (date_labels_.count + 1u))) & 1u) != 0;
+            // Local phase: month/day and weekday/day take turns (see DateLabels).
+            weekday = date_labels_.local_weekday(millis());
         }
         bool ok = false;
         ESPTime t{};
@@ -2620,6 +2634,9 @@ class EcowittRFSensor : public PollingComponent {
         const bool date_row = !(panel_.aq_sel && aq_source_slot() >= 0);
         remote_view_ = remote_.active && date_labels_.count && date_row && date_phase_ < date_labels_.count;
         if (!remote_view_) { render_normal_page(blink); return; }
+        // Hold the outdoor auto-rotate while the remote station is up, so each local
+        // phase starts a fresh rotation step instead of losing them behind the label.
+        panel_.temp_rotate_ms = now;
         const UiState local = ui_;
         apply_remote(ui_, now);
         render_normal_page(blink);
