@@ -29,7 +29,8 @@ wifi:
 api:
   encryption:
     key: !secret api_encryption_key
-  # Remote station for the DATE-row label phase (see DISPLAY.md). Metric units;
+  # Remote station for the DATE-row label phase (see DISPLAY.md). Metric units,
+  # press = relative (sea-level) hPa;
   # pass -9999 for a field the remote station does not have. Resend every minute:
   # after 30 minutes without an update the remote fields show dashes.
   actions:
@@ -50,11 +51,15 @@ api:
         rain_year: float
         uv: float
         solar: float
+        press: float
+        temp_in: float
+        hum_in: float
       then:
         - lambda: |-
             const float v[esphome::ecowitt_rf::RemoteStation::N] = {
                 temp, hum, wind, gust, dir, dir_avg, rain_rate, rain_event,
-                rain_day, rain_week, rain_month, rain_year, uv, solar};
+                rain_day, rain_week, rain_month, rain_year, uv, solar,
+                press, temp_in, hum_in};
             id(ws3900a_rf)->set_remote_station(label, v);
     - action: clear_remote_station
       then:

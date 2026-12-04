@@ -1038,7 +1038,7 @@ class EcowittRFSensor : public PollingComponent {
         j.field("heap", (uint32_t)ESP.getFreeHeap());
         j.field("uptime", (uint32_t)(millis() / 1000));
         j.field("fw", ESPHOME_VERSION);
-        j.field("build", "ws3900a-1.0.2-20261204c");
+        j.field("build", "ws3900a-1.0.2-20261204d");
         j.field("ts", (uint32_t)::time(nullptr));
 
         j.field("reset_reason", (int)esp_reset_reason());
@@ -1475,12 +1475,14 @@ class EcowittRFSensor : public PollingComponent {
             // and the moon needs weeks of calendar before every icon combination can be
             // seen once; they are not persisted and reset to auto on reboot.
             //   {"remote":{"label":"WILD","t":..,"h":..,"ws":..,"wg":..,"wd":..,"wda":..,
-            //              "rr":..,"re":..,"rd":..,"rw":..,"rm":..,"ry":..,"uv":..,"sol":..}}
+            //              "rr":..,"re":..,"rd":..,"rw":..,"rm":..,"ry":..,"uv":..,"sol":..,
+            //              "p":<rel hPa>,"ti":..,"hi":..}}   absent keys -> dashes
             //   {"remote":false}  clears the remote station
             if (!root["remote"].isNull()) {
                 if (JsonObject rm = root["remote"].as<JsonObject>()) {
                     static const char *const KEYS[RemoteStation::N] = {
-                        "t", "h", "ws", "wg", "wd", "wda", "rr", "re", "rd", "rw", "rm", "ry", "uv", "sol"};
+                        "t", "h", "ws", "wg", "wd", "wda", "rr", "re", "rd", "rw", "rm", "ry", "uv", "sol",
+                        "p", "ti", "hi"};
                     float values[RemoteStation::N];
                     for (uint8_t i = 0; i < RemoteStation::N; ++i)
                         values[i] = rm[KEYS[i]].isNull() ? NAN : rm[KEYS[i]].as<float>();
@@ -2285,7 +2287,8 @@ class EcowittRFSensor : public PollingComponent {
     }
 
     void draw_pressure_trend() {
-        const int8_t level = ui_.has(UiState::P) ? forecast_history_.trend_level(ui_.v[UiState::P], panel_unix_time()) : -1;
+        // The trend compares against the console's own pressure history; no pointer for a remote.
+        const int8_t level = !remote_view_ && ui_.has(UiState::P) ? forecast_history_.trend_level(ui_.v[UiState::P], panel_unix_time()) : -1;
         draw_trend_segments(fb_, level);
     }
 
@@ -2596,11 +2599,19 @@ class EcowittRFSensor : public PollingComponent {
             {UiState::WSPD, RemoteStation::WIND}, {UiState::WGUST, RemoteStation::GUST},
             {UiState::WDIR, RemoteStation::DIR}, {UiState::WIND_AVG, RemoteStation::DIR_AVG},
             {UiState::RAIN_RATE, RemoteStation::RAIN_RATE}, {UiState::UV, RemoteStation::UV},
-            {UiState::SOLAR, RemoteStation::SOLAR}};
+            {UiState::SOLAR, RemoteStation::SOLAR}, {UiState::T_IN, RemoteStation::TEMP_IN},
+            {UiState::H_IN, RemoteStation::HUM_IN}};
         for (const auto &m : MAP) {
             if (remote_.has(m[1], now)) u.set(m[0], remote_.v[m[1]]);
             else u.clear(m[0]);
         }
+        // The remote reports sea-level pressure. Store it so press_rel_hpa() (abs + the
+        // console's REL offset) reproduces it; ABS would need the remote's altitude, so
+        // the ABS view dashes instead of showing a number that belongs to neither site.
+        if (remote_.has(RemoteStation::PRESS_REL, now) && pset_.press_abs == 0)
+            u.set(UiState::P, remote_.v[RemoteStation::PRESS_REL] - rel_off_hpa_);
+        else
+            u.clear(UiState::P);
     }
 
     void render_normal(bool blink) {
