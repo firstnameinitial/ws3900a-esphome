@@ -96,6 +96,11 @@ input.tgl:checked::after{left:20px;background:#fff}
 .di .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:14px}
 .empty{color:var(--mut);padding:12px 0;font-size:13px}
 #sensors{overflow-x:auto}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(64px,1fr));gap:8px;max-width:420px}
+.keys .btn{padding:10px 6px;font-weight:600;letter-spacing:.04em}
+.keys .btn.arm{border-color:var(--warn);color:var(--warn)}
+.keyrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:10px}
+.lcdmode{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;color:var(--ink);margin-bottom:12px;word-break:break-word}
 .devstrip{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px 15px;margin-bottom:14px;font-size:12px}
 .devstrip .nm{font-weight:600;font-size:14px;color:var(--ink)}
 .scards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
@@ -146,7 +151,26 @@ input.tgl:checked::after{left:20px;background:#fff}
   <button class="tab" data-tab="system">System</button>
 </nav>
 <main>
-  <section id="live" class="sec on"><div id="liveDev" class="devstrip"></div><div id="liveGrid"></div></section>
+  <section id="live" class="sec on"><div id="liveDev" class="devstrip"></div>
+    <div class="panel" id="keyPanel">
+      <div class="sub">Console keys</div>
+      <div id="lcdMode" class="lcdmode">LCD: ---</div>
+      <div class="keys">
+        <button class="btn" type="button" data-key="0">SET</button>
+        <button class="btn" type="button" data-key="1">TEMP</button>
+        <button class="btn" type="button" data-key="2">RAIN 1</button>
+        <button class="btn" type="button" data-key="3">RAIN 2</button>
+        <button class="btn" type="button" data-key="4">WIND</button>
+        <button class="btn" type="button" data-key="5">+</button>
+        <button class="btn" type="button" data-key="6">&minus;</button>
+        <button class="btn" type="button" data-key="7">LIGHT</button>
+      </div>
+      <div class="keyrow">
+        <label class="trow"><span class="tl">Hold 2 s</span><input id="keyHold" class="tgl" type="checkbox"></label>
+        <span id="keyStat" class="sstat"></span>
+      </div>
+    </div>
+    <div id="liveGrid"></div></section>
   <section id="sensors" class="sec">
     <table class="rost">
       <thead><tr>
@@ -481,6 +505,36 @@ async function savePanel(){
   }catch(e){panelDirty=true;status.textContent=e.message||'failed';status.className='sstat crit';}
   finally{panelSaving=false;$('panelSave').disabled=!panelAvailable();}
 }
+// Front-panel keys: posted through the same queue a finger press uses (inject_key).
+// kind 1 = short, 2 = 2 s hold. The 5 s TEMP re-register and the reset/AP chords
+// are deliberately not offered here.
+const KEY_NAMES=['SET','TEMP','RAIN 1','RAIN 2','WIND','+','−','LIGHT'];
+let keyBusy=false, keyConfirm=null;
+function lcdPage(){const d=(S&&S.dev)||{};return Number.isInteger(d.lcd_page)?d.lcd_page:null;}
+function renderKeys(){
+  const d=(S&&S.dev)||{};
+  $('lcdMode').textContent='LCD: '+(d.lcd_mode||'---');
+}
+// Holding SET on the MAX/MIN pages clears those records; that one needs a second tap.
+function keyNeedsConfirm(btn,kind){const p=lcdPage();return btn===0&&kind===2&&(p===2||p===3);}
+async function pressKey(btn){
+  if(keyBusy)return;
+  const st=$('keyStat'), hold=$('keyHold').checked, kind=hold?2:1;
+  const name=KEY_NAMES[btn]+(hold?' (hold)':'');
+  if(keyNeedsConfirm(btn,kind)&&keyConfirm!==btn){
+    keyConfirm=btn;st.textContent='Hold SET clears these records — tap SET again';st.className='sstat crit';return;
+  }
+  keyConfirm=null;keyBusy=true;st.textContent=name+'…';st.className='sstat';
+  try{
+    const r=await fetch(CONFIG_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'j='+encodeURIComponent(JSON.stringify({panel:{key:btn,kind:kind}}))});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||j.ok===false)throw new Error(j.err||('HTTP '+r.status));
+    st.textContent=name;st.className='sstat good';
+    $('keyHold').checked=false;
+    if(typeof setTimeout==='function'){setTimeout(load,700);setTimeout(load,2000);}
+  }catch(e){st.textContent=name+': '+(e.message||'failed');st.className='sstat crit';}
+  finally{keyBusy=false;}
+}
 function renderDevInfo(){
   const d=S.dev||{};
   const it=[['MAC',d.mac],['IP',d.ip],['SSID',d.ssid],['WiFi RSSI',d.wifi_rssi!=null?d.wifi_rssi+' dBm':null],['Free heap',fmtKB(d.heap)],['Uptime',fmtUpt(d.uptime)],['Firmware',d.fw]];
@@ -529,7 +583,7 @@ async function load(){
   }
   renderHeader();updateDot();
   if(!editing()){renderLive();renderRoster();}
-  renderUpStat();renderDevInfo();
+  renderUpStat();renderDevInfo();renderKeys();
   if(!formsBuilt){renderUpload();renderSystem();formsBuilt=true;}
   else buildFam((S.cfg&&S.cfg.fam_en)||{});
   renderPanelOptions();
@@ -565,6 +619,8 @@ function init(){
   $('upSave').addEventListener('click',()=>save('up'));
   $('sysSave').addEventListener('click',()=>save('sys'));
   $('panelSave').addEventListener('click',savePanel);
+  document.querySelectorAll('#keyPanel [data-key]').forEach(b=>b.addEventListener('click',()=>pressKey(Number(b.dataset.key))));
+  $('keyHold').addEventListener('change',()=>{keyConfirm=null;});
   PANEL_IDS.forEach(id=>$(id).addEventListener('input',()=>{panelDirty=true;}));
   PANEL_IDS.forEach(id=>$(id).addEventListener('change',()=>{panelDirty=true;}));
   $('upReveal').addEventListener('click',e=>{e.preventDefault();const i=$('up_key'),s=i.type==='password';i.type=s?'text':'password';$('upReveal').textContent=s?'hide':'show';});

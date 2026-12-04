@@ -669,11 +669,16 @@ class EcowittRFSensor : public PollingComponent {
         return std::string("?");
     }
 
+    // What the glass is showing right now, including the two diagnostic takeovers.
+    std::string panel_mode_label() const {
+        return walk_active_ ? std::string("Segment walk")
+             : test_fb_on_ ? std::string("Test framebuffer")
+                           : panel_mode_text();
+    }
+
     void publish_panel_mode() {
         if (panel_mode == nullptr) return;
-        std::string t = walk_active_ ? std::string("Segment walk")
-                       : test_fb_on_ ? std::string("Test framebuffer")
-                                     : panel_mode_text();
+        std::string t = panel_mode_label();
         if (t != panel_mode_last_) {
             panel_mode_last_ = t;
             panel_mode->publish_state(t);
@@ -1008,6 +1013,9 @@ class EcowittRFSensor : public PollingComponent {
         j.field("ts", (uint32_t)::time(nullptr));
 
         j.field("reset_reason", (int)esp_reset_reason());
+        // Current LCD page, so the dashboard's key pad can show what a press did.
+        j.field("lcd_mode", panel_mode_label().c_str());
+        j.field("lcd_page", (uint8_t)panel_.mode);
         j.end_object();
         j.object("recovery");
         j.field("pending", rain_restore_pending_);

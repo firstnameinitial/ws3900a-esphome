@@ -81,5 +81,25 @@ context.fetch = async (url, options) => {
   run('delete S.cfg.panel;renderPanelOptions()');assert.equal(element('panelSave').disabled,true);
   assert.match(source, /id="pn_on"[^>]*type="time"/);
   assert.match(source, /id="pn_day"[^>]*><option value="0">00:00<\/option>/);
-  console.log('Console settings: real j-form payloads, day/time/month bounds, overnight schedule, old firmware, unsaved edits and rejected saves passed');
+  // Console key pad: the same j-form panel.key payload, short by default, hold on request.
+  const keyPosts=[];
+  context.fetch=async(url,options)=>{keyPosts.push(JSON.parse(new URLSearchParams(options.body).get('j')));return {ok:true,json:async()=>({ok:true})};};
+  run('S.dev={lcd_mode:"Normal / Temp",lcd_page:0};renderKeys()');
+  assert.equal(element('lcdMode').textContent,'LCD: Normal / Temp');
+  element('keyHold').checked=false;await run('pressKey(1)');
+  assert.deepEqual(keyPosts.at(-1),{panel:{key:1,kind:1}});
+  element('keyHold').checked=true;await run('pressKey(6)');
+  assert.deepEqual(keyPosts.at(-1),{panel:{key:6,kind:2}});
+  assert.equal(element('keyHold').checked,false);
+  // Holding SET on MAX/MIN clears records: the first tap only warns.
+  run('S.dev.lcd_page=2');element('keyHold').checked=true;
+  const before=keyPosts.length;await run('pressKey(0)');
+  assert.equal(keyPosts.length,before);assert.match(element('keyStat').textContent,/clears/);
+  await run('pressKey(0)');assert.deepEqual(keyPosts.at(-1),{panel:{key:0,kind:2}});
+  // A short SET on the same page needs no confirmation.
+  element('keyHold').checked=false;await run('pressKey(0)');assert.deepEqual(keyPosts.at(-1),{panel:{key:0,kind:1}});
+  context.fetch=async()=>({ok:false,status:503,json:async()=>({ok:false,err:'busy, retry'})});
+  await run('pressKey(4)');assert.equal(element('keyStat').textContent,'WIND: busy, retry');
+  assert.equal(run('keyBusy'),false);
+  console.log('Console settings: real j-form payloads, day/time/month bounds, overnight schedule, old firmware, unsaved edits, rejected saves and key pad passed');
 })().catch(error => {console.error(error);process.exitCode=1;});
