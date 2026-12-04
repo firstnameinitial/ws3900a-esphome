@@ -20,8 +20,11 @@ hemisphere →daily high/low reset. Calendar fields are editable; network time m
 later synchronise them. Built-in CO2 calibration belongs to WS3910 and is skipped.
 
 DATE automatically alternates month/day and weekday/day every5s. A pushed **remote station** (ESPHome action `set_remote_station`, or `{"remote":{...}}`
-on `/config`; `{"remote":false}` clears) makes DATE alternate every5s between its label
-(e.g. `WILd`) and the normal date. During the label phase OUTDOOR, wind, rain, UV/solar,
+on `/config`; `{"remote":false}` clears) makes DATE show its label
+(e.g. `WILd`) for 5s, then the normal date for 10s (month/day, then weekday/day). Both
+lengths are adjustable, 2-120s (action `set_remote_timing`, or
+`{"remote_timing":{"label_s":5,"local_s":10}}` on `/config`); outdoor auto-scroll pauses
+during the label phase so each local phase gets its own steps. During the label phase OUTDOOR, wind, rain, UV/solar,
 indoor and REL pressure show the remote station and the link bars follow its age; the
 trend pointer is off and ABS pressure dashes. Forecast, clock and moon stay local. Missing remote fields, and all of them after30min without
 an update, show dashes. Not persisted: the sender re-pushes after a reboot. With no AQ
